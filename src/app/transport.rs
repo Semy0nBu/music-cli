@@ -52,7 +52,7 @@ impl App {
             self.loaded_art_track = None;
             self.cover = crate::core::art::CoverRenderer::new();
             self.graphics.invalidate();
-            let _ = self.audio.cmd_tx.send(AudioCommand::Stop);
+            self.audio.stop();
         }
     }
 
@@ -86,6 +86,7 @@ impl App {
             self.queue.current().map(|entry| &entry.source),
             Some(QueueSource::Radio(_))
         ) {
+            self.audio.cancel_radio();
             self.send_prime(None, None);
         }
         self.open_current(None);
@@ -107,13 +108,8 @@ impl App {
         let request_id = self.alloc_req();
         self.transport.active_open = Some((request_id, entry.id));
         self.transport.pause_requested = (!intent.autoplay).then_some(true);
-        let _ = self.audio.cmd_tx.send(AudioCommand::Open {
-            playable,
-            autoplay: intent.autoplay,
-            resume_ms: intent.resume_ms,
-            request_id,
-            stream_open: self
-                .transport
+        let stream_open =
+            self.transport
                 .open_cancel
                 .as_ref()
                 .map(|cancel| HttpOpenOptions {
@@ -121,8 +117,14 @@ impl App {
                     retry_initial_403: self.transport.opening_source.as_ref().is_some_and(
                         |source| source.fetched_at.elapsed() < Duration::from_secs(60),
                     ),
-                }),
-        });
+                });
+        self.audio.open(
+            playable,
+            intent.autoplay,
+            intent.resume_ms,
+            request_id,
+            stream_open,
+        );
     }
 
     fn open_current(&mut self, prepared: Option<ResolvedSource>) {
@@ -744,7 +746,7 @@ impl App {
         self.transport = Transport::default();
         self.pending_stream_meta = None;
         self.snapshot.state = TransportState::Stopped;
-        let _ = self.audio.cmd_tx.send(AudioCommand::Stop);
+        self.audio.stop();
     }
 
     pub(super) fn refresh_prime_after_output_change(&mut self) {
