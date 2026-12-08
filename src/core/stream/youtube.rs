@@ -60,29 +60,26 @@ pub struct DownloadedFile {
     pub cover_missing: bool,
 }
 
-fn helper_capabilities(managed_only: bool) -> YtmCapabilities {
+fn helper_capabilities(managed_only: bool) -> Result<YtmCapabilities, HelperError> {
     let deadline = Instant::now() + Duration::from_secs(8);
     let helper = if managed_only {
         find_managed_yt_dlp(deadline)
     } else {
         find_yt_dlp(deadline, &|| false)
-    };
-    let Ok(helper) = helper else {
-        return YtmCapabilities::default();
-    };
+    }?;
     let helper = helper.with_runtime(deadline, &|| false);
     let runtime = helper
         .runtime
         .as_ref()
         .map(|runtime| format!("{} {}", runtime.name, runtime.version));
     let ejs = bundled_ejs(&helper, deadline);
-    YtmCapabilities {
+    Ok(YtmCapabilities {
         helper: true,
         helper_version: Some(helper.version),
         runtime,
         ejs,
         checking: false,
-    }
+    })
 }
 
 pub fn spawn_stream_worker() -> (Sender<StreamRequest>, Receiver<StreamResult>) {
@@ -125,7 +122,7 @@ pub fn spawn_stream_worker() -> (Sender<StreamRequest>, Receiver<StreamResult>) 
                         }
                     }
                     StreamRequest::YtProbeHelper => {
-                        StreamResult::YtHelperProbed(helper_capabilities(false))
+                        StreamResult::YtHelperProbed(helper_capabilities(false).unwrap_or_default())
                     }
                     StreamRequest::YtInstallHelper => install_yt_dlp_helper(),
                     StreamRequest::RadioSearch { query } => match search_radio_stations(&query) {
@@ -604,11 +601,9 @@ fn install_yt_dlp_helper() -> StreamResult {
     if let Err(error) = super::youtube_install::install() {
         return StreamResult::YtHelperFailed(error.message().into());
     }
-    let capabilities = helper_capabilities(true);
-    if capabilities.helper {
-        StreamResult::YtHelperInstalled(capabilities)
-    } else {
-        StreamResult::YtHelperFailed(HelperError::Incompatible.message().into())
+    match helper_capabilities(true) {
+        Ok(capabilities) => StreamResult::YtHelperInstalled(capabilities),
+        Err(error) => StreamResult::YtHelperFailed(error.message().into()),
     }
 }
 
