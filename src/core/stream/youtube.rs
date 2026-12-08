@@ -292,6 +292,24 @@ pub fn spawn_resolver(name: &str, responses: Sender<ResolveResponse>) -> Sender<
     tx
 }
 
+fn resolve_args<'a>(session: &Session, url: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["--skip-download"];
+    if session.cookies().is_none() {
+        args.extend([
+            "--extractor-args",
+            "youtube:player_client=android_vr,ios,web,default",
+        ]);
+    }
+    args.extend([
+        "-f",
+        "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+        "--print",
+        "%(.{url,ext,protocol,http_headers,duration,thumbnail,artist,uploader,title})j",
+        url,
+    ]);
+    args
+}
+
 fn yt_resolve(
     item: &YtTrackItem,
     force_refresh: bool,
@@ -359,18 +377,7 @@ fn yt_resolve(
     };
 
     let url = format!("https://music.youtube.com/watch?v={}", item.id);
-    let args = [
-        "--skip-download",
-        "--extractor-args",
-        // Preserve the helper's compatible clients in the same process.
-        "youtube:player_client=android_vr,ios,web,default",
-        "-f",
-        "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
-        "--print",
-        "%(.{url,ext,protocol,http_headers,duration,thumbnail,artist,uploader,title})j",
-        url.as_str(),
-    ];
-
+    let args = resolve_args(session, &url);
     let out = run_yt_dlp_with_auth(&helper, &args, session, deadline, &cancelled)?;
 
     let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
@@ -609,6 +616,16 @@ fn install_yt_dlp_helper() -> StreamResult {
 mod tests {
     use super::*;
     use crate::core::ytm::model::{YtmItem, track};
+
+    #[test]
+    fn cookie_playback_lets_the_helper_choose_compatible_clients() {
+        let url = "https://music.youtube.com/watch?v=SampleID001";
+        let guest = resolve_args(&Session::Guest, url);
+        assert!(guest.contains(&"--extractor-args"));
+        let account = resolve_args(&Session::fixture_cookies("listener"), url);
+        assert!(!account.contains(&"--extractor-args"));
+        assert_eq!(account.last(), Some(&url));
+    }
 
     #[test]
     fn prepares_a_missing_download_folder_without_replacing_an_existing_file() {
